@@ -1,0 +1,5 @@
+{
+  "name": "Panther Moon Slot Prototype",
+  "description": "A neon-themed slot machine prototype with 5 reels, balance tracking, and win animations.",
+  "requestFramePermissions": []
+}

@@ -1,0 +1,56 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "User profile containing balance and last transaction info",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Unique user ID" },
+        "email": { "type": "string", "format": "email", "description": "User email address" },
+        "balance": { "type": "number", "description": "Current RM balance" },
+        "totalDeposited": { "type": "number", "description": "Total RM deposited" },
+        "bonusCount": { "type": "number", "description": "Number of bonuses received" },
+        "totalBonusWon": { "type": "number", "description": "Total RM won from bonuses" },
+        "lastUpdated": { "type": "string", "format": "date-time", "description": "Last balance update timestamp" }
+      },
+      "required": ["uid", "balance"]
+    },
+    "Settings": {
+      "title": "Settings",
+      "description": "Global game settings controlled by admin",
+      "type": "object",
+      "properties": {
+        "bonusFrequency": { "type": "number", "description": "Frequency of bonus triggers (0-1)" },
+        "maxWinLimit": { "type": "number", "description": "Global max win limit" },
+        "targetProfit": { "type": "number", "description": "Target profit for the house" }
+      },
+      "required": ["bonusFrequency"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Record of deposits, withdrawals, and game wins/losses",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "User ID" },
+        "amount": { "type": "number", "description": "Transaction amount" },
+        "type": { "type": "string", "enum": ["deposit", "withdraw", "win", "spin", "bonus"], "description": "Type of transaction" },
+        "timestamp": { "type": "string", "format": "date-time", "description": "Transaction time" }
+      },
+      "required": ["uid", "amount", "type", "timestamp"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": "User",
+      "description": "User profile documents"
+    },
+    "/transactions/{transactionId}": {
+      "schema": "Transaction",
+      "description": "Transaction history records"
+    },
+    "/settings/global": {
+      "schema": "Settings",
+      "description": "Global game settings"
+    }
+  }
+}
