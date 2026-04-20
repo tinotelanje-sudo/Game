@@ -9,26 +9,73 @@ import { motion, AnimatePresence } from 'motion/react';
 import { 
   Coins, Zap, Trophy, RefreshCw, ChevronUp, ChevronDown, 
   Info, Play, Square, Wallet, ArrowUpRight, ArrowDownLeft, 
-  CheckCircle2, X, CreditCard, Bitcoin, LogIn, LogOut, User as UserIcon
+  CheckCircle2, X, CreditCard, Bitcoin, LogIn, LogOut, User as UserIcon,
+  History
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { Howl } from 'howler';
 import { 
   auth, db, googleProvider, signInWithPopup, signOut, onAuthStateChanged, 
   doc, getDoc, setDoc, updateDoc, collection, addDoc, onSnapshot, User,
-  handleFirestoreError, OperationType
+  handleFirestoreError, OperationType, query, where, orderBy, limit
 } from './firebase';
 
-const SYMBOLS = ['🐱', '🌙', '🦉', '🦋', '🌸', 'K', 'Q', 'J'];
+const SYMBOLS = ['🐱', '🌙', '🦉', '🐺', '🦋', '🌸', '🌹', 'A', 'K', 'Q', 'J', '10', '9'];
+const SYMBOL_IMAGES: Record<string, string> = {
+  '🐱': 'https://picsum.photos/seed/panther_moon_wild_cat/300/300',
+  '🌙': 'https://picsum.photos/seed/panther_moon_scatter_symbol/300/300',
+  '🦉': 'https://picsum.photos/seed/owl_mystic_night/300/300',
+  '🐺': 'https://picsum.photos/seed/wolf_howling_night/300/300',
+  '🦋': 'https://picsum.photos/seed/butterfly_exotic_jungle/300/300',
+  '🌸': 'https://picsum.photos/seed/lotus_flower_blue/300/300',
+  '🌹': 'https://picsum.photos/seed/exotic_flower_red/300/300',
+  'A': 'https://picsum.photos/seed/royal_letter_a_chrome/300/300',
+  'K': 'https://picsum.photos/seed/royal_letter_k_chrome/300/300',
+  'Q': 'https://picsum.photos/seed/royal_letter_q_chrome/300/300',
+  'J': 'https://picsum.photos/seed/royal_letter_j_chrome/300/300',
+  '10': 'https://picsum.photos/seed/number_10_chrome/300/300',
+  '9': 'https://picsum.photos/seed/silver_number_9_metallic/300/300',
+};
 const REEL_COUNT = 5;
 const ROW_COUNT = 3;
 const BASE_SPIN_COST = 10;
+
+// Tiered Payouts from Screenshot
+const PAYOUT_TABLE: Record<string, Record<number, number>> = {
+  '🐱': { 2: 50, 3: 1250, 4: 12500, 5: 45000 },
+  '🌙': { 2: 100, 3: 250, 4: 1000, 5: 25000 },
+  '🦉': { 2: 10, 3: 125, 4: 625, 5: 3750 },
+  '🐺': { 2: 10, 3: 125, 4: 625, 5: 3750 },
+  '🦋': { 3: 100, 4: 500, 5: 2000 },
+  '🌸': { 3: 75, 4: 375, 5: 1250 },
+  '🌹': { 3: 75, 4: 375, 5: 1250 },
+  'A': { 3: 50, 4: 250, 5: 625 },
+  'K': { 3: 50, 4: 250, 5: 625 },
+  'Q': { 3: 25, 4: 125, 5: 500 },
+  'J': { 3: 25, 4: 125, 5: 500 },
+  '10': { 3: 25, 4: 125, 5: 500 },
+  '9': { 2: 10, 3: 25, 4: 125, 5: 500 },
+};
+
+const DEFAULT_SETTINGS = {
+  bonusFrequency: 0.1,
+  maxWinLimit: 1000,
+  targetProfit: 0,
+  aiMonitoringEnabled: true,
+  tiers: [
+    { minDep: 50, maxDep: 190, maxBonusCount: 1, maxBonusWin: 100 },
+    { minDep: 200, maxDep: 500, maxBonusCount: 2, maxBonusWin: 150 },
+    { minDep: 600, maxDep: 2500, maxBonusCount: 3, maxBonusWin: 300 }
+  ]
+};
 
 // Sound Effects
 const sounds = {
   spin: new Howl({ src: ['https://assets.mixkit.co/active_storage/sfx/2019/2019-preview.mp3'], volume: 0.5 }),
   win: new Howl({ src: ['https://assets.mixkit.co/active_storage/sfx/2013/2013-preview.mp3'], volume: 0.6 }),
-  bonus: new Howl({ src: ['https://assets.mixkit.co/active_storage/sfx/2017/2017-preview.mp3'], volume: 0.7 }),
+  lose: new Howl({ src: ['https://assets.mixkit.co/active_storage/sfx/2021/2021-preview.mp3'], volume: 0.4 }),
+  bonus: new Howl({ src: ['https://assets.mixkit.co/active_storage/sfx/1435/1435-preview.mp3'], volume: 0.8 }), // More epic bonus sound
+  reelStop: new Howl({ src: ['https://assets.mixkit.co/active_storage/sfx/2568/2568-preview.mp3'], volume: 0.3 }),
   click: new Howl({ src: ['https://assets.mixkit.co/active_storage/sfx/2568/2568-preview.mp3'], volume: 0.3 }),
 };
 
@@ -90,40 +137,89 @@ interface ReelSlotProps {
   symbol: string;
   isSpinning: boolean;
   delay: number;
+  isWinning?: boolean;
 }
 
-const ReelSlot: React.FC<ReelSlotProps> = ({ symbol, isSpinning, delay }) => {
+const ReelSlot: React.FC<ReelSlotProps> = ({ symbol, isSpinning, delay, isWinning }) => {
   return (
-    <div className="relative w-14 h-20 sm:w-20 sm:h-28 bg-black/60 border border-purple-500/20 rounded-lg flex items-center justify-center overflow-hidden shadow-inner">
+    <div className={`relative w-14 h-20 sm:w-20 sm:h-28 bg-black/60 border rounded-lg flex items-center justify-center overflow-hidden shadow-inner group transition-all duration-500 ${
+      isWinning ? 'border-green-500 shadow-[0_0_15px_rgba(34,197,94,0.4)] scale-105 z-10' : 'border-purple-500/20'
+    }`}>
       <AnimatePresence mode="wait">
         {isSpinning ? (
-          <motion.div
-            key="spinning"
-            initial={{ y: -100, opacity: 0 }}
-            animate={{ y: [0, 100], opacity: [0, 1, 0] }}
-            transition={{
-              duration: 0.1,
-              repeat: Infinity,
-              ease: "linear",
-              delay: delay * 0.05
-            }}
-            className="text-3xl sm:text-5xl filter blur-sm"
-          >
-            {SYMBOLS[Math.floor(Math.random() * SYMBOLS.length)]}
-          </motion.div>
+          <div className="relative w-full h-full flex flex-col items-center justify-center">
+            {/* Fast Blur Motion Effect */}
+            <motion.div
+              key="spinning-blur"
+              initial={{ y: -150 }}
+              animate={{ y: 150 }}
+              transition={{
+                duration: 0.12,
+                repeat: Infinity,
+                ease: "linear",
+              }}
+              className="absolute inset-0 flex flex-col items-center justify-center gap-4 filter blur-[8px] opacity-60 scale-y-[2]"
+            >
+              {[...Array(3)].map((_, i) => (
+                <img 
+                  key={i}
+                  src={SYMBOL_IMAGES[SYMBOLS[Math.floor(Math.random() * SYMBOLS.length)]]} 
+                  alt="blur"
+                  className="w-10 h-10 sm:w-14 sm:h-14 object-contain"
+                  referrerPolicy="no-referrer"
+                />
+              ))}
+            </motion.div>
+            
+            {/* Secondary motion for texture */}
+            <motion.div
+              animate={{ opacity: [0.3, 0.6, 0.3] }}
+              transition={{ duration: 0.2, repeat: Infinity }}
+              className="absolute inset-0 bg-gradient-to-b from-purple-900/40 via-transparent to-purple-900/40 pointer-events-none"
+            />
+          </div>
         ) : (
           <motion.div
             key={symbol}
-            initial={{ scale: 0.5, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            transition={{ type: "spring", stiffness: 400, damping: 25 }}
-            className="text-3xl sm:text-5xl drop-shadow-[0_0_8px_rgba(255,255,255,0.3)]"
+            initial={{ y: -100, opacity: 0, scale: 1.5, filter: 'blur(15px)' }}
+            animate={{ 
+              y: 0, 
+              opacity: 1, 
+              scale: isWinning ? 1.1 : 1, 
+              filter: 'blur(0px)' 
+            }}
+            transition={{ 
+              type: "spring", 
+              stiffness: 400, 
+              damping: 18,
+            }}
+            className="w-full h-full flex items-center justify-center"
           >
-            {symbol}
+            <div className="relative">
+              <img 
+                src={SYMBOL_IMAGES[symbol]} 
+                alt={symbol}
+                className={`w-10 h-10 sm:w-14 sm:h-14 object-contain transition-all duration-500 ${
+                  isWinning ? 'drop-shadow-[0_0_20px_rgba(34,197,94,0.8)]' : 'drop-shadow-[0_0_12px_rgba(168,85,247,0.6)]'
+                }`}
+                referrerPolicy="no-referrer"
+              />
+              {isWinning && (
+                <motion.div
+                  initial={{ opacity: 0, scale: 0.5 }}
+                  animate={{ opacity: 1, scale: 1.5 }}
+                  className="absolute inset-0 bg-green-500/20 blur-xl rounded-full -z-10"
+                />
+              )}
+            </div>
           </motion.div>
         )}
       </AnimatePresence>
-      <div className="absolute inset-0 bg-gradient-to-b from-white/5 to-transparent pointer-events-none" />
+      
+      {/* Glass Reflection Overlay */}
+      <div className="absolute inset-0 bg-gradient-to-tr from-white/10 via-transparent to-white/20 pointer-events-none" />
+      <div className="absolute inset-x-0 top-0 h-px bg-white/20" />
+      <div className="absolute inset-x-0 bottom-0 h-px bg-black/60" />
     </div>
   );
 };
@@ -135,25 +231,36 @@ export default function App() {
   const [grid, setGrid] = useState<string[][]>(
     Array(ROW_COUNT).fill(null).map(() => Array(REEL_COUNT).fill('🌙'))
   );
+  const [reelsSpinning, setReelsSpinning] = useState<boolean[]>(Array(REEL_COUNT).fill(false));
   const [isSpinning, setIsSpinning] = useState(false);
   const [lastWin, setLastWin] = useState<number | null>(null);
   const [message, setMessage] = useState<string>('');
   const [winningLines, setWinningLines] = useState<number[]>([]);
   const [showPaytable, setShowPaytable] = useState(false);
   const [showWallet, setShowWallet] = useState(false);
-  const [walletTab, setWalletTab] = useState<'deposit' | 'withdraw'>('deposit');
+  const [walletTab, setWalletTab] = useState<'deposit' | 'withdraw' | 'history'>('deposit');
+  const [transactions, setTransactions] = useState<any[]>([]);
   const [amount, setAmount] = useState('');
   const [selectedMethod, setSelectedMethod] = useState('');
   const [isAutoSpinning, setIsAutoSpinning] = useState(false);
   const [freeSpinsRemaining, setFreeSpinsRemaining] = useState(0);
   const [isFreeSpinMode, setIsFreeSpinMode] = useState(false);
+  const [showBonusOverlay, setShowBonusOverlay] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [showAdmin, setShowAdmin] = useState(false);
   const [settings, setSettings] = useState({
     bonusFrequency: 0.1,
     maxWinLimit: 1000,
-    targetProfit: 0
+    targetProfit: 0,
+    aiMonitoringEnabled: true,
+    tiers: [
+      { minDep: 50, maxDep: 190, maxBonusCount: 1, maxBonusWin: 100 },
+      { minDep: 200, maxDep: 500, maxBonusCount: 2, maxBonusWin: 150 },
+      { minDep: 600, maxDep: 2500, maxBonusCount: 3, maxBonusWin: 300 }
+    ]
   });
+  const [houseProfit, setHouseProfit] = useState(0);
+  const [aiStatus, setAiStatus] = useState<'STABLE' | 'OPTIMIZING' | 'RESTRICTED'>('STABLE');
   const [userProfile, setUserProfile] = useState({
     totalDeposited: 0,
     bonusCount: 0,
@@ -183,7 +290,13 @@ export default function App() {
             const initialSettings = {
               bonusFrequency: 0.1,
               maxWinLimit: 1000,
-              targetProfit: 0
+              targetProfit: 0,
+              aiMonitoringEnabled: true,
+              tiers: [
+                { minDep: 50, maxDep: 190, maxBonusCount: 1, maxBonusWin: 100 },
+                { minDep: 200, maxDep: 500, maxBonusCount: 2, maxBonusWin: 150 },
+                { minDep: 600, maxDep: 2500, maxBonusCount: 3, maxBonusWin: 300 }
+              ]
             };
             await setDoc(settingsRef, initialSettings);
             setSettings(initialSettings);
@@ -242,6 +355,73 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
+  useEffect(() => {
+    if (showWallet && walletTab === 'history' && user) {
+      const q = query(
+        collection(db, 'transactions'),
+        where('uid', '==', user.uid),
+        orderBy('timestamp', 'desc'),
+        limit(20)
+      );
+      
+      const unsubscribe = onSnapshot(q, (snapshot) => {
+        const txs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+        setTransactions(txs);
+      }, (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'transactions');
+      });
+      
+      return () => unsubscribe();
+    }
+  }, [showWallet, walletTab, user]);
+
+  // AI Monitoring Logic
+  useEffect(() => {
+    if (userProfile.role === 'admin') {
+      const unsubscribe = onSnapshot(collection(db, 'transactions'), (snapshot) => {
+        let total = 0;
+        snapshot.docs.forEach(doc => {
+          const data = doc.data();
+          // Deposit is positive for house, win/withdraw is negative for house
+          if (data.type === 'deposit') total += data.amount;
+          else if (data.type === 'win' || data.type === 'bonus' || data.type === 'withdraw') total -= data.amount;
+        });
+        setHouseProfit(total);
+      });
+      return () => unsubscribe();
+    }
+  }, [userProfile.role]);
+
+  useEffect(() => {
+    if (settings.aiMonitoringEnabled && userProfile.role === 'admin') {
+      const profitMargin = houseProfit - settings.targetProfit;
+      
+      let newFrequency = settings.bonusFrequency;
+      let newStatus: typeof aiStatus = 'STABLE';
+
+      if (profitMargin < 0) {
+        // Under target profit: Reduce bonus frequency
+        newFrequency = Math.max(0.01, settings.bonusFrequency - 0.02);
+        newStatus = 'RESTRICTED';
+      } else if (profitMargin < settings.targetProfit * 0.2) {
+        // Close to target: Slight optimization
+        newFrequency = Math.max(0.05, settings.bonusFrequency - 0.01);
+        newStatus = 'OPTIMIZING';
+      } else if (profitMargin > settings.targetProfit * 2) {
+        // High profit: Increase frequency to keep players
+        newFrequency = Math.min(0.3, settings.bonusFrequency + 0.01);
+        newStatus = 'STABLE';
+      }
+
+      if (newFrequency !== settings.bonusFrequency) {
+        setSettings(prev => ({ ...prev, bonusFrequency: newFrequency }));
+        setAiStatus(newStatus);
+        // Auto-save AI adjustments
+        updateDoc(doc(db, 'settings', 'global'), { bonusFrequency: newFrequency });
+      }
+    }
+  }, [houseProfit, settings.targetProfit, settings.aiMonitoringEnabled]);
+
   // Sync balance to Firestore when it changes
   const updateBalanceInFirestore = async (newBalance: number) => {
     if (user) {
@@ -286,9 +466,8 @@ export default function App() {
 
   const getBonusLimits = () => {
     const dep = userProfile.totalDeposited;
-    if (dep >= 600 && dep <= 2500) return { maxBonusCount: 3, maxBonusWin: 300 };
-    if (dep >= 200 && dep <= 500) return { maxBonusCount: 2, maxBonusWin: 150 };
-    if (dep >= 50 && dep <= 190) return { maxBonusCount: 1, maxBonusWin: 100 };
+    const tier = settings.tiers?.find(t => dep >= t.minDep && dep <= t.maxDep);
+    if (tier) return { maxBonusCount: tier.maxBonusCount, maxBonusWin: tier.maxBonusWin };
     return { maxBonusCount: 0, maxBonusWin: 0 };
   };
 
@@ -302,41 +481,54 @@ export default function App() {
     PAYLINES.forEach((line, lineIdx) => {
       const symbolsOnLine = line.map((rowIdx, colIdx) => currentGrid[rowIdx][colIdx]);
       
-      // Check for 3, 4, or 5 matching symbols starting from left
+      // Determine match starting from left with Wild substitution
       let matchCount = 1;
-      const firstSymbol = symbolsOnLine[0];
+      let winningSymbol = symbolsOnLine[0];
+      let hasWild = winningSymbol === '🐱';
       
+      // If the first symbol is wild, the winning symbol could be anything that follows
+      // Standard slot logic: Wild substitutes everything but scatter
       for (let i = 1; i < symbolsOnLine.length; i++) {
-        if (symbolsOnLine[i] === firstSymbol) {
-          matchCount++;
+        const nextSymbol = symbolsOnLine[i];
+        
+        // If we don't have a concrete symbol yet (because we started with Wilds)
+        if (winningSymbol === '🐱') {
+          if (nextSymbol === '🐱') {
+            matchCount++;
+          } else if (nextSymbol !== '🌙') {
+            winningSymbol = nextSymbol;
+            matchCount++;
+          } else {
+            break; // Scatter stops wild chain
+          }
         } else {
-          break;
+          // We have a concrete winning symbol
+          if (nextSymbol === winningSymbol || nextSymbol === '🐱') {
+            if (nextSymbol === '🐱') hasWild = true;
+            matchCount++;
+          } else {
+            break;
+          }
         }
       }
 
-      if (matchCount >= 3) {
-        // Simple payout logic: multiplier * (matchCount * symbolValue)
-        const win = effectiveMultiplier * (matchCount * 10);
+      const payouts = PAYOUT_TABLE[winningSymbol];
+      if (payouts && payouts[matchCount]) {
+        let win = payouts[matchCount] * effectiveMultiplier;
+        // Double the win if Panther (Wild) is substituting
+        if (hasWild && winningSymbol !== '🐱') {
+          win *= 2;
+        }
         totalWin += win;
         linesWon.push(lineIdx);
       }
-      
-      // Special Panther Moon logic: 2+ Panthers anywhere on line
-      const pantherCount = symbolsOnLine.filter(s => s === '🐱').length;
-      if (pantherCount >= 2) {
-        const pantherWin = effectiveMultiplier * (pantherCount * 15);
-        totalWin += pantherWin;
-        if (!linesWon.includes(lineIdx)) linesWon.push(lineIdx);
-      }
     });
 
-    // Scatter logic: 3+ Moons anywhere on grid triggers 15 Free Spins
-    const scatterCount = currentGrid.flat().filter(s => s === '🌙').length;
-    let scatterWin = 0;
-    if (scatterCount >= 2) {
-      // Scatter payout
-      scatterWin = effectiveMultiplier * (scatterCount * 20);
-      totalWin += scatterWin;
+    // Scatter logic: 2+ Moons anywhere on grid
+    const scatters = currentGrid.flat().filter(s => s === '🌙');
+    const scatterCount = scatters.length;
+    if (PAYOUT_TABLE['🌙'][scatterCount]) {
+      totalWin += PAYOUT_TABLE['🌙'][scatterCount] * effectiveMultiplier;
     }
 
     const limits = getBonusLimits();
@@ -346,13 +538,14 @@ export default function App() {
       if (canTriggerBonus) {
         setFreeSpinsRemaining(prev => prev + 15);
         setIsFreeSpinMode(true);
+        setShowBonusOverlay(true);
         sounds.bonus.play();
         
         confetti({
-          particleCount: 200,
-          spread: 120,
+          particleCount: 300,
+          spread: 160,
           origin: { y: 0.5 },
-          colors: ['#ffffff', '#8888ff', '#ff88ff']
+          colors: ['#ffffff', '#8888ff', '#ff88ff', '#ffd700']
         });
 
         // Update bonus count
@@ -412,6 +605,10 @@ export default function App() {
       setLastWin(null);
       setWinningLines([]);
       setMessage(isInFreeSpins ? 'Free Spin...' : '');
+      // Play lose sound if no win and not starting free spins
+      if (scatterCount < 3) {
+        sounds.lose.play();
+      }
     }
   }, [balance, multiplier, user, userProfile, settings, spinCost]);
 
@@ -427,6 +624,7 @@ export default function App() {
     if (isSpinning) return;
 
     setIsSpinning(true);
+    setReelsSpinning(Array(REEL_COUNT).fill(true));
     sounds.spin.play();
     
     if (isFreeSpin) {
@@ -442,6 +640,34 @@ export default function App() {
     setWinningLines([]);
     setMessage(isFreeSpin ? `Free Spin ${15 - (freeSpinsRemaining - 1)}/15...` : 'Spinning...');
 
+    // Staggered stop logic
+    const stopReel = (index: number, finalGrid: string[][]) => {
+      setTimeout(() => {
+        setReelsSpinning(prev => {
+          const next = [...prev];
+          next[index] = false;
+          return next;
+        });
+        
+        // Play subtle sound when each reel stops
+        sounds.reelStop.play();
+
+        if (index === REEL_COUNT - 1) {
+          setIsSpinning(false);
+          checkWin(finalGrid, multiplier, isFreeSpin || isFreeSpinMode);
+          
+          // Handle Auto-Spin or Free Spins
+          setTimeout(() => {
+            if (freeSpinsRef.current > 0) {
+              spin();
+            } else if (autoSpinRef.current) {
+              spin();
+            }
+          }, 1500);
+        }
+      }, 400 + index * 300); // Stop each reel with 300ms delay
+    };
+
     setTimeout(() => {
       let newGrid = Array(ROW_COUNT).fill(null).map(() =>
         Array(REEL_COUNT).fill(null).map(() => 
@@ -449,11 +675,10 @@ export default function App() {
         )
       );
       
-      // Admin Bonus Frequency Control: Force bonus if random < frequency
+      // Admin Bonus Frequency Control
       if (!isFreeSpin && Math.random() < settings.bonusFrequency) {
         const limits = getBonusLimits();
         if (userProfile.bonusCount < limits.maxBonusCount) {
-          // Force 3 scatters at random positions
           let scattersPlaced = 0;
           while (scattersPlaced < 3) {
             const r = Math.floor(Math.random() * ROW_COUNT);
@@ -467,18 +692,12 @@ export default function App() {
       }
       
       setGrid(newGrid);
-      setIsSpinning(false);
-      checkWin(newGrid, multiplier, isFreeSpin || isFreeSpinMode);
-
-      // Handle Auto-Spin or Free Spins
-      setTimeout(() => {
-        if (freeSpinsRef.current > 0) {
-          spin();
-        } else if (autoSpinRef.current) {
-          spin();
-        }
-      }, 1500);
-    }, 1200);
+      
+      // Start stopping reels one by one
+      for (let i = 0; i < REEL_COUNT; i++) {
+        stopReel(i, newGrid);
+      }
+    }, 1000); // Initial spin duration before first reel stops
   };
 
   const toggleAutoSpin = () => {
@@ -563,6 +782,16 @@ export default function App() {
   return (
     <ErrorBoundary>
       <div className="min-h-screen bg-[#050208] text-white font-sans selection:bg-purple-500/30 flex flex-col items-center justify-center p-4 overflow-hidden relative">
+        {/* Realistic Background */}
+        <div 
+          className="fixed inset-0 z-0 opacity-40 pointer-events-none"
+          style={{
+            backgroundImage: 'url(https://picsum.photos/seed/panther_moon_forest_realistic/1920/1080?blur=3)',
+            backgroundSize: 'cover',
+            backgroundPosition: 'center',
+          }}
+        />
+        
         <AnimatePresence>
           {isLoading && (
             <motion.div 
@@ -582,6 +811,53 @@ export default function App() {
               <p className="mt-2 text-[10px] text-white/20 uppercase tracking-[0.5em] font-bold">
                 Connecting to Secure Server
               </p>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {showBonusOverlay && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 backdrop-blur-xl"
+              onClick={() => { sounds.click.play(); setShowBonusOverlay(false); }}
+            >
+              <motion.div
+                initial={{ scale: 0.5, y: 100, rotate: -10 }}
+                animate={{ scale: 1, y: 0, rotate: 0 }}
+                className="relative text-center p-12 rounded-[3rem] border-4 border-yellow-400 bg-gradient-to-br from-purple-900 via-pink-900 to-purple-900 shadow-[0_0_100px_rgba(234,179,8,0.5)]"
+              >
+                <motion.div
+                  animate={{ scale: [1, 1.2, 1], rotate: [0, 5, -5, 0] }}
+                  transition={{ duration: 0.5, repeat: Infinity }}
+                  className="absolute -top-16 -left-16 w-32 h-32"
+                >
+                  <img src={SYMBOL_IMAGES['🐱']} alt="Panther" className="w-full h-full object-contain filter drop-shadow-[0_0_20px_rgba(255,255,255,0.8)]" referrerPolicy="no-referrer" />
+                </motion.div>
+                
+                <div className="absolute -bottom-16 -right-16 w-32 h-32 rotate-12">
+                  <img src={SYMBOL_IMAGES['🌙']} alt="Moon" className="w-full h-full object-contain filter drop-shadow-[0_0_20px_rgba(168,85,247,0.8)]" referrerPolicy="no-referrer" />
+                </div>
+
+                <h2 className="text-7xl font-black italic text-transparent bg-clip-text bg-gradient-to-b from-yellow-200 via-yellow-500 to-yellow-800 drop-shadow-2xl mb-4">
+                  CONGRATULATIONS!
+                </h2>
+                <div className="space-y-4">
+                  <p className="text-4xl font-black text-white tracking-widest uppercase">15 FREE SPINS</p>
+                  <p className="text-6xl font-black text-pink-400 animate-pulse tracking-tighter italic">X3 MULTIPLIER</p>
+                </div>
+                
+                <motion.button
+                  whileHover={{ scale: 1.1 }}
+                  whileTap={{ scale: 0.9 }}
+                  className="mt-12 px-12 py-4 bg-yellow-500 text-black font-black rounded-full text-xl shadow-[0_0_30px_rgba(234,179,8,0.6)] hover:bg-yellow-400 transition-all"
+                  onClick={() => { sounds.click.play(); setShowBonusOverlay(false); }}
+                >
+                  START BONUS
+                </motion.button>
+              </motion.div>
             </motion.div>
           )}
         </AnimatePresence>
@@ -677,7 +953,7 @@ export default function App() {
             <span className="text-xl font-mono font-bold text-green-400">RM{balance.toLocaleString()}</span>
             
             <button 
-              onClick={() => setShowWallet(true)}
+              onClick={() => { sounds.click.play(); setShowWallet(true); }}
               className="mt-2 flex items-center gap-2 bg-purple-600 hover:bg-purple-500 text-white text-[10px] font-bold px-3 py-1.5 rounded-full transition-all shadow-lg shadow-purple-900/20"
             >
               <Wallet className="w-3 h-3" />
@@ -698,14 +974,20 @@ export default function App() {
           <div className="grid grid-rows-3 gap-2 sm:gap-3">
             {grid.map((row, rowIdx) => (
               <div key={rowIdx} className="flex gap-2 sm:gap-3">
-                {row.map((symbol, colIdx) => (
-                  <ReelSlot 
-                    key={`${rowIdx}-${colIdx}`} 
-                    symbol={symbol} 
-                    isSpinning={isSpinning} 
-                    delay={colIdx + rowIdx}
-                  />
-                ))}
+                {row.map((symbol, colIdx) => {
+                  const isWinning = winningLines.some(lineIdx => 
+                    PAYLINES[lineIdx][colIdx] === rowIdx
+                  );
+                  return (
+                    <ReelSlot 
+                      key={`${rowIdx}-${colIdx}`} 
+                      symbol={symbol} 
+                      isSpinning={reelsSpinning[colIdx]} 
+                      delay={colIdx}
+                      isWinning={isWinning && !isSpinning}
+                    />
+                  );
+                })}
               </div>
             ))}
           </div>
@@ -725,23 +1007,39 @@ export default function App() {
         {/* Right Sidebar: Controls */}
         <div className="flex flex-row lg:flex-col gap-4">
           {/* Multiplier Control */}
-          <div className="bg-black/80 border border-white/10 p-4 rounded-2xl flex flex-col items-center min-w-[140px] backdrop-blur-xl shadow-2xl">
-            <span className="text-[10px] text-white/40 uppercase font-bold tracking-wider mb-2">Multiplier</span>
-            <div className="flex items-center gap-4">
+          <div className="bg-black/80 border border-white/10 p-4 rounded-2xl flex flex-col items-center min-w-[160px] backdrop-blur-xl shadow-2xl border-t-purple-500/50">
+            <div className="flex items-center gap-2 mb-2">
+              <Coins className="w-3 h-3 text-yellow-400" />
+              <span className="text-[10px] text-white/40 uppercase font-black tracking-[0.2em]">Bet Multiplier</span>
+            </div>
+            <div className="flex items-center justify-between w-full bg-black/40 rounded-xl p-1 border border-white/5">
               <button 
-                onClick={() => adjustMultiplier(-1)}
-                className="p-1 hover:bg-white/10 rounded-full transition-colors"
-                disabled={isSpinning}
+                onClick={() => { sounds.click.play(); adjustMultiplier(-1); }}
+                disabled={isSpinning || isAutoSpinning || multiplier <= 1}
+                className={`w-10 h-10 flex items-center justify-center rounded-lg transition-all ${
+                  multiplier <= 1 || isSpinning || isAutoSpinning
+                    ? 'text-white/10 cursor-not-allowed' 
+                    : 'text-purple-400 hover:bg-purple-500/20 active:scale-90'
+                }`}
               >
-                <ChevronDown className="w-5 h-5 text-purple-400" />
+                <ChevronDown className="w-6 h-6" />
               </button>
-              <span className="text-2xl font-black text-white">{multiplier}x</span>
+              
+              <div className="flex flex-col items-center">
+                <span className="text-2xl font-black text-white leading-none">{multiplier}x</span>
+                <span className="text-[8px] text-purple-400/60 font-bold uppercase mt-1">Level</span>
+              </div>
+
               <button 
-                onClick={() => adjustMultiplier(1)}
-                className="p-1 hover:bg-white/10 rounded-full transition-colors"
-                disabled={isSpinning}
+                onClick={() => { sounds.click.play(); adjustMultiplier(1); }}
+                disabled={isSpinning || isAutoSpinning || multiplier >= 5}
+                className={`w-10 h-10 flex items-center justify-center rounded-lg transition-all ${
+                  multiplier >= 5 || isSpinning || isAutoSpinning
+                    ? 'text-white/10 cursor-not-allowed' 
+                    : 'text-purple-400 hover:bg-purple-500/20 active:scale-90'
+                }`}
               >
-                <ChevronUp className="w-5 h-5 text-purple-400" />
+                <ChevronUp className="w-6 h-6" />
               </button>
             </div>
           </div>
@@ -785,7 +1083,7 @@ export default function App() {
             <motion.button
               whileHover={{ scale: 1.05 }}
               whileTap={{ scale: 0.95 }}
-              onClick={toggleAutoSpin}
+              onClick={() => { sounds.click.play(); toggleAutoSpin(); }}
               className={`
                 relative w-full py-3 rounded-xl font-bold text-xs tracking-widest transition-all duration-300 flex items-center justify-center gap-2 border
                 ${isAutoSpinning 
@@ -824,76 +1122,129 @@ export default function App() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/90 backdrop-blur-sm"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/95 backdrop-blur-md overflow-y-auto"
           >
             <motion.div 
               initial={{ scale: 0.9, y: 20 }}
               animate={{ scale: 1, y: 0 }}
-              className="bg-[#150a20] border border-purple-500/30 p-8 rounded-[2rem] max-w-2xl w-full shadow-[0_0_100px_rgba(168,85,247,0.2)]"
+              className="bg-[#1a0b2e] border border-purple-500/30 p-6 sm:p-10 rounded-[3rem] max-w-4xl w-full shadow-[0_0_100px_rgba(168,85,247,0.3)] relative my-8"
             >
               <div className="flex justify-between items-center mb-8">
-                <h2 className="text-3xl font-black italic tracking-tighter text-purple-400">PAYTABLE</h2>
+                <div className="flex items-center gap-4">
+                  <div className="bg-purple-600 p-2 rounded-xl">
+                    <Trophy className="text-white w-6 h-6" />
+                  </div>
+                  <h2 className="text-4xl font-black italic tracking-tighter text-white uppercase">PAYTABLE</h2>
+                </div>
                 <button 
                   onClick={() => setShowPaytable(false)}
-                  className="p-2 hover:bg-white/10 rounded-full transition-colors"
+                  className="p-3 hover:bg-white/10 rounded-full transition-all group"
                 >
-                  <RefreshCw className="w-6 h-6 rotate-45" />
+                  <X className="w-8 h-8 text-white/40 group-hover:text-white" />
                 </button>
               </div>
 
-              <div className="grid grid-cols-2 gap-6 mb-8">
-                <div className="space-y-4">
-                  <h3 className="text-xs font-bold text-white/40 uppercase tracking-widest">Standard Wins</h3>
-                  <div className="space-y-2">
-                    <div className="flex justify-between text-sm">
-                      <span>5 Matching</span>
-                      <span className="text-green-400 font-mono">RM50 x Bet</span>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                {/* Wild Panther */}
+                <div className="col-span-1 lg:col-span-3 bg-gradient-to-br from-purple-900/40 to-transparent border border-purple-500/20 p-8 rounded-[2.5rem] flex flex-col md:flex-row items-center gap-8">
+                  <div className="w-36 h-36 flex-shrink-0 bg-black/60 rounded-3xl border border-purple-500/40 p-2 flex items-center justify-center shadow-2xl">
+                    <img src={SYMBOL_IMAGES['🐱']} alt="Panther" className="w-full h-full object-contain" referrerPolicy="no-referrer" />
+                  </div>
+                  <div className="flex-1 w-full text-center md:text-left">
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-6 mb-6">
+                      <div className="flex flex-col">
+                        <span className="text-[10px] font-black text-white/40 uppercase tracking-widest mb-1">5 matching</span>
+                        <span className="text-2xl font-black text-yellow-400 font-mono">45,000</span>
+                      </div>
+                      <div className="flex flex-col">
+                        <span className="text-[10px] font-black text-white/40 uppercase tracking-widest mb-1">4 matching</span>
+                        <span className="text-xl font-black text-white/80 font-mono">12,500</span>
+                      </div>
+                      <div className="flex flex-col">
+                        <span className="text-[10px] font-black text-white/40 uppercase tracking-widest mb-1">3 matching</span>
+                        <span className="text-xl font-black text-white/80 font-mono">1,250</span>
+                      </div>
+                      <div className="flex flex-col">
+                        <span className="text-[10px] font-black text-white/40 uppercase tracking-widest mb-1">2 matching</span>
+                        <span className="text-xl font-black text-white/80 font-mono">50</span>
+                      </div>
                     </div>
-                    <div className="flex justify-between text-sm">
-                      <span>4 Matching</span>
-                      <span className="text-green-400 font-mono">RM40 x Bet</span>
-                    </div>
-                    <div className="flex justify-between text-sm">
-                      <span>3 Matching</span>
-                      <span className="text-green-400 font-mono">RM30 x Bet</span>
+                    <div className="p-4 bg-yellow-500/10 border border-yellow-500/20 rounded-2xl">
+                      <p className="text-[10px] text-yellow-400 font-black uppercase tracking-[0.2em] leading-relaxed">
+                        SUBSTITUTES ALL SYMBOLS EXCEPT SCATTER. <br/>
+                        DOUBLES THE WIN WHEN SUBSTITUTING.
+                      </p>
                     </div>
                   </div>
                 </div>
 
-                <div className="space-y-4">
-                  <h3 className="text-xs font-bold text-white/40 uppercase tracking-widest">Special: Panther 🐱</h3>
-                  <div className="space-y-2">
-                    <div className="flex justify-between text-sm">
-                      <span>2+ Anywhere</span>
-                      <span className="text-purple-400 font-mono">RM15 x Bet</span>
+                {/* Free Spins / Scatter */}
+                <div className="bg-pink-900/10 border border-pink-500/20 p-6 rounded-[2rem]">
+                  <div className="flex items-center gap-4 mb-6">
+                    <div className="w-20 h-20 bg-black/60 rounded-2xl p-1 border border-pink-500/30">
+                      <img src={SYMBOL_IMAGES['🌙']} alt="Scatter" className="w-full h-full object-contain" referrerPolicy="no-referrer" />
                     </div>
-                    <div className="text-[10px] text-white/20 italic">
-                      Panther wins stack with line wins.
-                    </div>
-                    <div className="mt-2 text-[10px] text-pink-400 font-bold uppercase tracking-widest">
-                      3+ SCATTER (🌙) = 15 FREE SPINS X3
+                    <div>
+                      <h4 className="text-lg font-black text-white italic leading-none">SCATTER</h4>
+                      <p className="text-[10px] text-pink-400 font-black uppercase tracking-widest mt-1">15 FREE GAMES + X3</p>
                     </div>
                   </div>
+                  <div className="space-y-2 font-mono">
+                    <div className="flex justify-between items-baseline"><span className="text-xs font-bold text-white/40">5x</span> <span className="text-xl font-black text-pink-400">25,000</span></div>
+                    <div className="flex justify-between items-baseline"><span className="text-xs font-bold text-white/40">4x</span> <span className="text-lg font-bold text-white/80">1,000</span></div>
+                    <div className="flex justify-between items-baseline"><span className="text-xs font-bold text-white/40">3x</span> <span className="text-lg font-bold text-white/80">250</span></div>
+                    <div className="flex justify-between items-baseline"><span className="text-xs font-bold text-white/40">2x</span> <span className="text-lg font-bold text-white/80">100</span></div>
+                  </div>
                 </div>
-              </div>
 
-              <div className="space-y-4">
-                <h3 className="text-xs font-bold text-white/40 uppercase tracking-widest">15 Paylines</h3>
-                <div className="grid grid-cols-5 gap-2">
-                  {Array(15).fill(0).map((_, i) => (
-                    <div key={i} className="bg-white/5 p-2 rounded-lg text-center text-[10px] font-bold text-white/40">
-                      LINE {i + 1}
+                {/* Other Symbols */}
+                {[
+                  { syms: ['🦉', '🐺'], vals: { 5: 3750, 4: 625, 3: 125, 2: 10 } },
+                  { syms: ['🦋'], vals: { 5: 2000, 4: 500, 3: 100 } },
+                  { syms: ['🌸', '🌹'], vals: { 5: 1250, 4: 375, 3: 75 } },
+                  { syms: ['A', 'K'], vals: { 5: 625, 4: 250, 3: 50 } },
+                  { syms: ['Q', 'J', '10'], vals: { 5: 500, 4: 125, 3: 25 } },
+                  { syms: ['9'], vals: { 5: 500, 4: 125, 3: 25, 2: 10 } }
+                ].map((group, idx) => (
+                  <div key={idx} className="bg-white/5 border border-white/5 p-6 rounded-[2rem]">
+                    <div className="flex gap-2 mb-6">
+                      {group.syms.map(s => (
+                        <div key={s} className="w-14 h-14 bg-black/60 rounded-2xl p-1 border border-white/10 flex items-center justify-center">
+                          <img src={SYMBOL_IMAGES[s]} alt={s} className="w-full h-full object-contain" referrerPolicy="no-referrer" />
+                        </div>
+                      ))}
                     </div>
-                  ))}
-                </div>
+                    <div className="space-y-2 font-mono">
+                      {Object.keys(group.vals).reverse().map(count => (
+                        <div key={count} className="flex justify-between items-baseline">
+                          <span className="text-xs font-bold text-white/20">{count}x</span> 
+                          <span className={`text-lg transition-all ${count === '5' ? 'text-white font-black' : 'text-white/40 font-bold'}`}>
+                            {group.vals[parseInt(count)]}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
               </div>
 
-              <button 
-                onClick={() => setShowPaytable(false)}
-                className="w-full mt-8 py-4 bg-purple-600 rounded-xl font-bold hover:bg-purple-500 transition-colors"
-              >
-                CLOSE
-              </button>
+              <div className="mt-10 pt-8 border-t border-white/5">
+                <div className="flex items-center justify-between gap-4">
+                  <div className="flex gap-2">
+                    {Array(5).fill(0).map((_, i) => (
+                      <div key={i} className="w-8 h-8 rounded-lg bg-white/5 flex items-center justify-center text-[10px] font-black text-white/20">
+                        {i+1}
+                      </div>
+                    ))}
+                  </div>
+                  <button 
+                    onClick={() => setShowPaytable(false)}
+                    className="flex-1 max-w-xs py-5 bg-gradient-to-r from-purple-600 to-indigo-600 rounded-2xl font-black tracking-[0.3em] text-white shadow-xl shadow-purple-900/40 hover:scale-105 active:scale-95 transition-all uppercase"
+                  >
+                    BACK TO GAME
+                  </button>
+                </div>
+              </div>
             </motion.div>
           </motion.div>
         )}
@@ -927,6 +1278,38 @@ export default function App() {
               </div>
 
               <div className="space-y-6">
+                <div className="bg-black/40 p-4 rounded-2xl border border-white/5">
+                  <div className="flex justify-between items-center mb-2">
+                    <span className="text-[10px] font-bold text-white/40 uppercase tracking-widest">House Profit</span>
+                    <span className={`font-mono font-bold ${houseProfit >= settings.targetProfit ? 'text-green-400' : 'text-red-400'}`}>
+                      RM {houseProfit.toFixed(2)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between items-center">
+                    <span className="text-[10px] font-bold text-white/40 uppercase tracking-widest">AI Status</span>
+                    <span className={`text-[10px] font-black px-2 py-0.5 rounded ${
+                      aiStatus === 'STABLE' ? 'bg-green-500/20 text-green-400' : 
+                      aiStatus === 'OPTIMIZING' ? 'bg-yellow-500/20 text-yellow-400' : 
+                      'bg-red-500/20 text-red-400'
+                    }`}>
+                      {aiStatus}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between bg-black/40 p-4 rounded-2xl border border-white/5">
+                  <div>
+                    <h3 className="text-sm font-bold text-white">AI Profit Monitoring</h3>
+                    <p className="text-[10px] text-white/40">Auto-adjust frequency based on target</p>
+                  </div>
+                  <button 
+                    onClick={() => setSettings(prev => ({ ...prev, aiMonitoringEnabled: !prev.aiMonitoringEnabled }))}
+                    className={`w-12 h-6 rounded-full relative transition-colors ${settings.aiMonitoringEnabled ? 'bg-yellow-500' : 'bg-white/10'}`}
+                  >
+                    <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-all ${settings.aiMonitoringEnabled ? 'left-7' : 'left-1'}`} />
+                  </button>
+                </div>
+
                 <div>
                   <label className="block text-[10px] font-bold text-white/40 uppercase tracking-widest mb-2">Bonus Frequency (0-1)</label>
                   <input 
@@ -961,21 +1344,89 @@ export default function App() {
                   />
                 </div>
 
-                <button 
-                  onClick={async () => {
-                    sounds.click.play();
-                    try {
-                      await updateDoc(doc(db, 'settings', 'global'), settings);
-                      setMessage("SETTINGS UPDATED");
-                      setShowAdmin(false);
-                    } catch (error) {
-                      alert("Failed to update settings");
-                    }
-                  }}
-                  className="w-full py-4 bg-yellow-600 rounded-2xl font-black tracking-widest text-black hover:bg-yellow-500 transition-all"
-                >
-                  SAVE SETTINGS
-                </button>
+                <div className="border-t border-white/10 pt-4">
+                  <label className="block text-[10px] font-bold text-white/40 uppercase tracking-widest mb-3">Deposit Tiers (RM Range | Bonus Count | Max Win)</label>
+                  <div className="space-y-3 max-h-40 overflow-y-auto pr-2 scrollbar-hide">
+                    {settings.tiers?.map((tier, idx) => (
+                      <div key={idx} className="grid grid-cols-4 gap-2 items-center">
+                        <input 
+                          type="number" 
+                          value={tier.minDep}
+                          onChange={(e) => {
+                            const newTiers = [...settings.tiers];
+                            newTiers[idx].minDep = parseInt(e.target.value);
+                            setSettings(prev => ({ ...prev, tiers: newTiers }));
+                          }}
+                          className="bg-black/40 border border-white/5 rounded-lg p-2 text-[10px] text-white focus:border-yellow-500/30"
+                          placeholder="Min"
+                        />
+                        <input 
+                          type="number" 
+                          value={tier.maxDep}
+                          onChange={(e) => {
+                            const newTiers = [...settings.tiers];
+                            newTiers[idx].maxDep = parseInt(e.target.value);
+                            setSettings(prev => ({ ...prev, tiers: newTiers }));
+                          }}
+                          className="bg-black/40 border border-white/5 rounded-lg p-2 text-[10px] text-white focus:border-yellow-500/30"
+                          placeholder="Max"
+                        />
+                        <input 
+                          type="number" 
+                          value={tier.maxBonusCount}
+                          onChange={(e) => {
+                            const newTiers = [...settings.tiers];
+                            newTiers[idx].maxBonusCount = parseInt(e.target.value);
+                            setSettings(prev => ({ ...prev, tiers: newTiers }));
+                          }}
+                          className="bg-black/40 border border-white/5 rounded-lg p-2 text-[10px] text-white focus:border-yellow-500/30"
+                          placeholder="Count"
+                        />
+                        <input 
+                          type="number" 
+                          value={tier.maxBonusWin}
+                          onChange={(e) => {
+                            const newTiers = [...settings.tiers];
+                            newTiers[idx].maxBonusWin = parseInt(e.target.value);
+                            setSettings(prev => ({ ...prev, tiers: newTiers }));
+                          }}
+                          className="bg-black/40 border border-white/5 rounded-lg p-2 text-[10px] text-white focus:border-yellow-500/30"
+                          placeholder="Win"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex gap-3">
+                  <button 
+                    onClick={() => {
+                      sounds.click.play();
+                      if (window.confirm("RESET ALL SETTINGS TO DEFAULT?")) {
+                        setSettings(DEFAULT_SETTINGS);
+                        setMessage("SETTINGS RESET TO DEFAULT");
+                      }
+                    }}
+                    className="flex-1 py-4 bg-red-600/20 border border-red-500/50 rounded-2xl font-black tracking-widest text-red-400 hover:bg-red-600/30 transition-all uppercase text-xs"
+                  >
+                    RESET
+                  </button>
+                  <button 
+                    onClick={async () => {
+                      sounds.click.play();
+                      try {
+                        await updateDoc(doc(db, 'settings', 'global'), settings);
+                        setMessage("SETTINGS UPDATED");
+                        setShowAdmin(false);
+                      } catch (error) {
+                        alert("Failed to update settings");
+                      }
+                    }}
+                    className="flex-[2] py-4 bg-yellow-600 rounded-2xl font-black tracking-widest text-black hover:bg-yellow-500 transition-all uppercase text-xs"
+                  >
+                    SAVE SETTINGS
+                  </button>
+                </div>
               </div>
             </motion.div>
           </motion.div>
@@ -1012,7 +1463,7 @@ export default function App() {
               {/* Tabs */}
               <div className="flex gap-2 mb-6 bg-black/40 p-1 rounded-2xl">
                 <button 
-                  onClick={() => setWalletTab('deposit')}
+                  onClick={() => { sounds.click.play(); setWalletTab('deposit'); }}
                   className={`flex-1 flex items-center justify-center gap-2 py-3 rounded-xl font-bold text-xs transition-all ${
                     walletTab === 'deposit' ? 'bg-purple-600 text-white shadow-lg shadow-purple-900/40' : 'text-white/40 hover:text-white/60'
                   }`}
@@ -1021,7 +1472,7 @@ export default function App() {
                   DEPOSIT
                 </button>
                 <button 
-                  onClick={() => setWalletTab('withdraw')}
+                  onClick={() => { sounds.click.play(); setWalletTab('withdraw'); }}
                   className={`flex-1 flex items-center justify-center gap-2 py-3 rounded-xl font-bold text-xs transition-all ${
                     walletTab === 'withdraw' ? 'bg-purple-600 text-white shadow-lg shadow-purple-900/40' : 'text-white/40 hover:text-white/60'
                   }`}
@@ -1029,51 +1480,93 @@ export default function App() {
                   <ArrowUpRight className="w-4 h-4" />
                   WITHDRAW
                 </button>
+                <button 
+                  onClick={() => { sounds.click.play(); setWalletTab('history'); }}
+                  className={`flex-1 flex items-center justify-center gap-2 py-3 rounded-xl font-bold text-xs transition-all ${
+                    walletTab === 'history' ? 'bg-purple-600 text-white shadow-lg shadow-purple-900/40' : 'text-white/40 hover:text-white/60'
+                  }`}
+                >
+                  <History className="w-4 h-4" />
+                  HISTORY
+                </button>
               </div>
 
-              {/* Amount Input */}
-              <div className="mb-6">
-                <label className="block text-[10px] font-bold text-white/40 uppercase tracking-widest mb-2">Jumlah (RM)</label>
-                <div className="relative">
-                  <span className="absolute left-4 top-1/2 -translate-y-1/2 text-purple-400 font-bold">RM</span>
-                  <input 
-                    type="number" 
-                    value={amount}
-                    onChange={(e) => setAmount(e.target.value)}
-                    placeholder="0.00"
-                    className="w-full bg-black/60 border border-white/10 rounded-xl py-4 pl-12 pr-4 text-xl font-mono font-bold text-white focus:outline-none focus:border-purple-500/50 transition-colors"
-                  />
+              {walletTab === 'history' ? (
+                <div className="max-h-[400px] overflow-y-auto pr-2 space-y-3 scrollbar-hide">
+                  {transactions.length === 0 ? (
+                    <div className="text-center py-12 text-white/20">
+                      <History className="w-12 h-12 mx-auto mb-4 opacity-10" />
+                      <p className="text-xs font-bold uppercase tracking-widest">Tiada Transaksi</p>
+                    </div>
+                  ) : (
+                    transactions.map((tx) => (
+                      <div key={tx.id} className="bg-black/40 border border-white/5 p-4 rounded-2xl flex justify-between items-center">
+                        <div className="flex flex-col">
+                          <span className={`text-[10px] font-black uppercase tracking-widest ${
+                            tx.type === 'deposit' || tx.type === 'win' || tx.type === 'bonus' ? 'text-green-400' : 'text-red-400'
+                          }`}>
+                            {tx.type}
+                          </span>
+                          <span className="text-[9px] text-white/30 font-mono mt-1">
+                            {new Date(tx.timestamp).toLocaleString()}
+                          </span>
+                        </div>
+                        <span className={`text-sm font-mono font-bold ${
+                          tx.type === 'deposit' || tx.type === 'win' || tx.type === 'bonus' ? 'text-green-400' : 'text-red-400'
+                        }`}>
+                          {tx.type === 'deposit' || tx.type === 'win' || tx.type === 'bonus' ? '+' : '-'}RM{Math.abs(tx.amount).toFixed(2)}
+                        </span>
+                      </div>
+                    ))
+                  )}
                 </div>
-              </div>
+              ) : (
+                <>
+                  {/* Amount Input */}
+                  <div className="mb-6">
+                    <label className="block text-[10px] font-bold text-white/40 uppercase tracking-widest mb-2">Jumlah (RM)</label>
+                    <div className="relative">
+                      <span className="absolute left-4 top-1/2 -translate-y-1/2 text-purple-400 font-bold">RM</span>
+                      <input 
+                        type="number" 
+                        value={amount}
+                        onChange={(e) => setAmount(e.target.value)}
+                        placeholder="0.00"
+                        className="w-full bg-black/60 border border-white/10 rounded-xl py-4 pl-12 pr-4 text-xl font-mono font-bold text-white focus:outline-none focus:border-purple-500/50 transition-colors"
+                      />
+                    </div>
+                  </div>
 
-              {/* Payment Methods */}
-              <div className="mb-8">
-                <label className="block text-[10px] font-bold text-white/40 uppercase tracking-widest mb-3">Pilih Kaedah</label>
-                <div className="grid grid-cols-2 gap-2">
-                  {PAYMENT_METHODS.map((method) => (
-                    <button
-                      key={method.id}
-                      onClick={() => setSelectedMethod(method.id)}
-                      className={`flex items-center gap-2 p-3 rounded-xl border transition-all text-left ${
-                        selectedMethod === method.id 
-                          ? 'bg-purple-600/20 border-purple-500 text-white' 
-                          : 'bg-black/40 border-white/5 text-white/40 hover:border-white/20'
-                      }`}
-                    >
-                      <div className={`w-2 h-2 rounded-full ${method.color}`} />
-                      <span className="text-[10px] font-bold uppercase tracking-tighter">{method.name}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
+                  {/* Payment Methods */}
+                  <div className="mb-8">
+                    <label className="block text-[10px] font-bold text-white/40 uppercase tracking-widest mb-3">Pilih Kaedah</label>
+                    <div className="grid grid-cols-2 gap-2">
+                      {PAYMENT_METHODS.map((method) => (
+                        <button
+                          key={method.id}
+                          onClick={() => setSelectedMethod(method.id)}
+                          className={`flex items-center gap-2 p-3 rounded-xl border transition-all text-left ${
+                            selectedMethod === method.id 
+                              ? 'bg-purple-600/20 border-purple-500 text-white' 
+                              : 'bg-black/40 border-white/5 text-white/40 hover:border-white/20'
+                          }`}
+                        >
+                          <div className={`w-2 h-2 rounded-full ${method.color}`} />
+                          <span className="text-[10px] font-bold uppercase tracking-tighter">{method.name}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
 
-              <button 
-                onClick={handleWalletAction}
-                className="w-full py-4 bg-gradient-to-r from-purple-600 to-pink-600 rounded-2xl font-black tracking-widest text-white shadow-xl shadow-purple-900/20 hover:shadow-purple-900/40 transition-all flex items-center justify-center gap-3"
-              >
-                <CheckCircle2 className="w-5 h-5" />
-                {walletTab === 'deposit' ? 'SAHKAN DEPOSIT' : 'SAHKAN PENGELUARAN'}
-              </button>
+                  <button 
+                    onClick={handleWalletAction}
+                    className="w-full py-4 bg-gradient-to-r from-purple-600 to-pink-600 rounded-2xl font-black tracking-widest text-white shadow-xl shadow-purple-900/20 hover:shadow-purple-900/40 transition-all flex items-center justify-center gap-3"
+                  >
+                    <CheckCircle2 className="w-5 h-5" />
+                    {walletTab === 'deposit' ? 'SAHKAN DEPOSIT' : 'SAHKAN PENGELUARAN'}
+                  </button>
+                </>
+              )}
               
               <p className="mt-4 text-[9px] text-center text-white/20 uppercase tracking-widest font-bold">
                 Transaksi Selamat & Pantas

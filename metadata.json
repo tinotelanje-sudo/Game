@@ -1,5 +1,5 @@
 {
-  "name": "Panther Moon Slot Prototype",
-  "description": "A neon-themed slot machine prototype with 5 reels, balance tracking, and win animations.",
+  "name": "Panther Moon Slot",
+  "description": "Portable Panther Moon Slot Machine with Admin Control and PWA support for Windows and Linux.",
   "requestFramePermissions": []
 }

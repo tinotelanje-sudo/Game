@@ -1,0 +1,22 @@
+{
+  "name": "Panther Moon Slot",
+  "short_name": "PantherMoon",
+  "description": "Portable Panther Moon Slot Machine with Admin Control",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#050208",
+  "theme_color": "#A855F7",
+  "icons": [
+    {
+      "src": "https://picsum.photos/seed/panther/192/192",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "https://picsum.photos/seed/panther/512/512",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
